@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+import {
+  directions,
+  events,
+  movementThreshold,
+  puzzleStatusCodes,
+} from '../index/configs.js';
+
+// Node cannot import the two browser modules from unpkg. The emitter passes
+// the event name before its payload. Animation timing is tested in Chromium.
+const modules = {
+  'https://unpkg.com/event-based-framework/class/event-emitter.js': `
+    import { EventEmitter } from 'node:events';
+    export default class extends EventEmitter {
+      emit(type, data) { return super.emit(type, type, data); }
+    }`,
+  'https://unpkg.com/event-based-framework/utils/bezier-easing.js':
+    'export default () => (t) => t',
+};
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    const source = modules[specifier];
+    if (!source) return next(specifier, context);
+    return {
+      url: 'data:text/javascript,' + encodeURIComponent(source),
+      shortCircuit: true,
+    };
+  },
+});
+const { default: Input } = await import('../index/input.js');
+const { default: Puzzle } = await import('../index/puzzle.js');
+hooks.deregister();
+
+function game(t) {
+  const panel = new EventTarget();
+  panel.querySelector = () => null;
+  const body = new EventTarget();
+  globalThis.document = {
+    body,
+    querySelector: (selector) =>
+      selector === '.score-container' || panel.open ? panel : null,
+  };
+  globalThis.window = new EventTarget();
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+
+  const input = new Input({ canvas: new EventTarget() });
+  const puzzle = new Puzzle({ row: 4, col: 4, input });
+  // Place the space two cells above the solved position.
+  puzzle.move(directions.UP);
+  puzzle.move(directions.UP);
+  puzzle.puzzleStatus = puzzleStatusCodes.READY;
+  const press = (key, options) => {
+    const event = new Event('keydown', { cancelable: true });
+    body.dispatchEvent(Object.assign(event, { key }, options));
+    return event.defaultPrevented;
+  };
+  return { puzzle, press };
+}
+
+test('arrows and WASD move the space once without changing touch coordinates', (t) => {
+  const { puzzle, press } = game(t);
+  const input = puzzle.input;
+  input.resetPoint({ x: 50, y: 75 });
+  press('ArrowRight');
+  assert.equal(puzzle.timer.startingTime, null);
+  assert.equal(puzzle.stepper.getSteps(), 0);
+  for (const [key, row, col] of [
+    ['ArrowUp', 0, 3],
+    ['a', 0, 2],
+    ['ArrowDown', 1, 2],
+    ['d', 1, 3],
+    ['ArrowLeft', 1, 2],
+    ['W', 0, 2],
+    ['ArrowRight', 0, 3],
+    ['s', 1, 3],
+  ]) {
+    assert.equal(press(key), true);
+    assert.equal(puzzle.findSpaceTile(), puzzle.tileList[row][col]);
+  }
+  assert.equal(puzzle.stepper.getSteps(), 8);
+  assert.deepEqual([input.startPointX, input.startPointY], [50, 75]);
+});
+
+test('held keys, shortcuts and Scores cannot move or restart the board', (t) => {
+  const { puzzle, press } = game(t);
+  press('s');
+  press('s', { repeat: true });
+  press('r', { repeat: true });
+  for (const flag of [
+    'altKey',
+    'ctrlKey',
+    'metaKey',
+    'shiftKey',
+    'isComposing',
+  ]) {
+    assert.equal(press('r', { [flag]: true }), false);
+  }
+  assert.equal(press('Escape'), false);
+  t.mock.method(puzzle.scores, 'open', () => (puzzle.scores.panel.open = true));
+  press('h');
+  assert.equal(puzzle.scores.panel.open, true);
+  assert.equal(press('ArrowDown'), false);
+  assert.equal(press('r'), false);
+  assert.equal(puzzle.stepper.getSteps(), 1);
+  assert.equal(puzzle.scores.history.attempts.length, 0);
+});
+
+test('only swipes require crossing the movement threshold', (t) => {
+  const { puzzle, press } = game(t);
+  const { input } = puzzle;
+  press('a');
+  input.resetPoint({ x: 100, y: 100 });
+  input.pointY += movementThreshold;
+  input.tryMove();
+  assert.equal(puzzle.stepper.getSteps(), 1);
+  input.pointY += 1;
+  input.tryMove();
+  input.end();
+  press('d');
+  assert.equal(puzzle.findSpaceTile(), puzzle.tileList[2][3]);
+  assert.equal(puzzle.stepper.getSteps(), 3);
+});
+
+test('rapid moves finish once and R leaves the solved result intact', (t) => {
+  const { puzzle, press } = game(t);
+  press('s');
+  press('ArrowDown');
+  press('ArrowLeft');
+  assert.equal(puzzle.puzzleStatus, puzzleStatusCodes.WINNING);
+  assert.equal(puzzle.stepper.getSteps(), 2);
+  press('r');
+  assert.equal(puzzle.puzzleStatus, puzzleStatusCodes.READY);
+  const { attempts } = puzzle.scores.history;
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].dnf, false);
+  assert.equal(attempts[0].steps, 2);
+});
+
+test('R and Scramble each record exactly one DNF on an active attempt', (t) => {
+  const { puzzle, press } = game(t);
+  t.mock.method(Math, 'random', () => 0.3);
+  press('s');
+  press('r');
+  press('r');
+  press('s');
+  puzzle.input.emit(events.CLICK, { x: 200, y: 150 });
+  const { attempts } = puzzle.scores.history;
+  assert.equal(attempts.length, 2);
+  assert.ok(attempts.every(({ dnf, steps }) => dnf && steps === 1));
+  assert.equal(puzzle.stepper.getSteps(), 0);
+  assert.equal(puzzle.timer.startingTime, null);
+});

@@ -91,6 +91,7 @@ export const events = {
   TRY_MOVE: 'TRY_MOVE',
   RESET_SPACE_TILE: 'RESET_SPACE_TILE',
   CLICK: 'CLICK',
+  BUTTON: 'BUTTON',
   RESIZE_CANVAS: 'RESIZE_CANVAS',
 };
 
@@ -100,6 +101,7 @@ export const browserEvents = {
   TOUCH_END: 'touchend',
   TOUCH_CANCEL: 'touchcancel',
   CLICK: 'click',
+  KEY_DOWN: 'keydown',
   RESIZE: 'resize',
   ORIENTATION_CHANGE: 'orientationchange',
 };

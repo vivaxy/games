@@ -1,6 +1,22 @@
 import EventEmitter from 'https://unpkg.com/event-based-framework/class/event-emitter.js';
 
-import { directions, events, browserEvents } from './configs.js';
+import { directions, events, browserEvents, buttonTypes } from './configs.js';
+
+const keyDirections = new Map([
+  ['arrowup', directions.UP],
+  ['w', directions.UP],
+  ['arrowleft', directions.LEFT],
+  ['a', directions.LEFT],
+  ['arrowdown', directions.DOWN],
+  ['s', directions.DOWN],
+  ['arrowright', directions.RIGHT],
+  ['d', directions.RIGHT],
+]);
+
+const keyButtons = new Map([
+  ['r', buttonTypes.SCRAMBLE],
+  ['h', buttonTypes.SHOW_SCORE],
+]);
 
 const getCoords = (canvas, e) => {
   const { clientX, clientY } = e.changedTouches ? e.changedTouches[0] : e;
@@ -36,6 +52,32 @@ export default class Input extends EventEmitter {
       this.emit(events.CLICK, getCoords(canvas, e));
     };
 
+    this.keyDown = (e) => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        document.querySelector('dialog[open]')
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      const direction = keyDirections.get(key);
+      const button = keyButtons.get(key);
+      if (!direction && !button) return;
+
+      e.preventDefault();
+      if (e.repeat) return;
+      if (direction) {
+        this.emit(events.TRY_MOVE, { direction });
+      } else {
+        this.emit(events.BUTTON, button);
+      }
+    };
+
     this.resize = () => {
       this.emit(events.RESIZE_CANVAS);
     };
@@ -68,6 +110,7 @@ export default class Input extends EventEmitter {
       passive: true,
     });
     canvas.addEventListener(browserEvents.CLICK, this.click, { passive: true });
+    element.addEventListener(browserEvents.KEY_DOWN, this.keyDown);
     window.addEventListener(browserEvents.RESIZE, this.resize, {
       passive: true,
     });
