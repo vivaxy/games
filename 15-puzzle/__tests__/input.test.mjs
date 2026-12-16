@@ -3,7 +3,6 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import {
   directions,
-  events,
   getTilePosition,
   movementThreshold,
   puzzleStatusCodes,
@@ -38,11 +37,26 @@ hooks.deregister();
 function game(t) {
   const panel = new EventTarget();
   panel.querySelector = () => null;
+  const dialog = new EventTarget();
+  dialog.open = false;
+  dialog.showModal = () => (dialog.open = true);
+  const submit = (value) => {
+    dialog.dispatchEvent(
+      Object.assign(new Event('submit'), { submitter: { value } }),
+    );
+    dialog.open = false;
+  };
   const body = new EventTarget();
   globalThis.document = {
     body,
-    querySelector: (selector) =>
-      selector === '.score-container' || panel.open ? panel : null,
+    querySelector(selector) {
+      if (selector === '.score-container') return panel;
+      if (selector === '.restart-dialog') return dialog;
+      if (selector === 'dialog[open]') {
+        return [panel, dialog].find((item) => item.open) ?? null;
+      }
+      return null;
+    },
   };
   globalThis.window = new EventTarget();
   t.after(() => {
@@ -91,7 +105,7 @@ function game(t) {
     pointer('pointerdown', point, options);
     pointer('pointerup', point, options);
   };
-  return { puzzle, press, pointer, click };
+  return { puzzle, press, pointer, click, dialog, submit };
 }
 
 function cell(rowIndex, colIndex) {
@@ -185,21 +199,82 @@ test('rapid moves finish once and R leaves the solved result intact', (t) => {
   assert.equal(attempts[0].steps, 2);
 });
 
-test('R and Scramble each record exactly one DNF on an active attempt', (t) => {
-  const { puzzle, press } = game(t);
+test('R and Scramble record a DNF only when Restart is confirmed', (t) => {
+  const { puzzle, press, click, dialog, submit } = game(t);
   const play = t.mock.method(puzzle.fireworks, 'play');
   t.mock.method(Math, 'random', () => 0.3);
-  press('s');
-  press('r');
-  press('r');
-  press('s');
-  puzzle.input.emit(events.CLICK, { x: 200, y: 150 });
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
   const { attempts } = puzzle.scores.history;
+  press('s');
+  press('r');
+  assert.equal(dialog.open, true);
+  assert.equal(attempts.length, 0);
+  now += 750;
+  submit('restart');
+  // A second Enter can submit the form again before the button loses focus.
+  submit('restart');
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].timeMs, 750);
+  assert.equal(puzzle.puzzleStatus, puzzleStatusCodes.READY);
+  press('r');
+  assert.equal(dialog.open, false);
+  press('s');
+  click({ clientX: 130, clientY: 135 });
+  assert.ok(dialog.open);
+  assert.equal(attempts.length, 1);
+  submit('restart');
   assert.equal(attempts.length, 2);
   assert.ok(attempts.every(({ dnf, steps }) => dnf && steps === 1));
   assert.equal(play.mock.callCount(), 0);
   assert.equal(puzzle.stepper.getSteps(), 0);
   assert.equal(puzzle.timer.startingTime, null);
+});
+
+test('cancelling keeps the attempt running and allows another Scramble request', (t) => {
+  const { puzzle, press, click, dialog, submit } = game(t);
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const scramble = { clientX: 130, clientY: 135, pointerType: 'touch' };
+  press('s');
+  click(scramble);
+  assert.equal(dialog.open, true);
+  const backdrop = new Event('mousedown', { cancelable: true });
+  dialog.dispatchEvent(backdrop);
+  assert.equal(backdrop.defaultPrevented, true);
+  for (const key of ['s', 'r', 'h']) assert.equal(press(key), false);
+  click(cell(3, 3));
+  now += 500;
+  puzzle.update();
+  assert.equal(puzzle.timer.getTime(), 500);
+  assert.equal(puzzle.stepper.getSteps(), 1);
+  assert.equal(puzzle.findSpaceTile(), puzzle.tileList[2][3]);
+  submit('cancel');
+  click(scramble);
+  assert.ok(dialog.open);
+  submit('cancel');
+  const { attempts } = puzzle.scores.history;
+  assert.equal(attempts.length, 0);
+  now += 250;
+  press('s');
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].dnf, false);
+  assert.equal(attempts[0].timeMs, 750);
+  assert.equal(attempts[0].steps, 2);
+});
+
+test('R ends a held drag so it cannot resume after Cancel', (t) => {
+  const { puzzle, press, pointer, submit } = game(t);
+  const start = cell(1, 3);
+  pointer('pointerdown', start);
+  pointer('pointermove', cell(2, 3));
+  press('r');
+  assert.equal(puzzle.input.press, null);
+  submit('cancel');
+  pointer('pointermove', cell(3, 3));
+  pointer('pointerup', cell(3, 3));
+  assert.equal(puzzle.stepper.getSteps(), 1);
+  assert.equal(puzzle.puzzleStatus, puzzleStatusCodes.STARTED);
 });
 
 test('clicks and taps move in line, count cells and stop on a solved board', (t) => {

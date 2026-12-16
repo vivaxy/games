@@ -47,6 +47,7 @@ export default class Puzzle {
     this.timer = new Timer({ ctx });
     this.stepper = new Stepper({ ctx });
     this.scores = new Scores({ ctx });
+    this.restartDialog = document.querySelector('.restart-dialog');
     this.copyright = new Copyright({ ctx });
     this.fireworks = new Fireworks({ ctx });
 
@@ -57,6 +58,16 @@ export default class Puzzle {
   }
 
   initializeInput() {
+    // A tap can dispatch mousedown on the newly opened backdrop after pointerup.
+    this.restartDialog.addEventListener('mousedown', (event) => {
+      if (event.target === this.restartDialog) event.preventDefault();
+    });
+    this.restartDialog.addEventListener('submit', ({ submitter }) => {
+      if (this.restartDialog.open && submitter?.value === 'restart') {
+        this.finishAttempt({ dnf: true });
+        this.restart();
+      }
+    });
     this.input.on(events.TRY_MOVE, (eventType, { direction, point }) => {
       if (!this.canMove()) return;
       if (point) {
@@ -96,6 +107,7 @@ export default class Puzzle {
   canMove() {
     return (
       !this.scores.panel.open &&
+      !this.restartDialog.open &&
       (this.puzzleStatus === puzzleStatusCodes.READY ||
         this.puzzleStatus === puzzleStatusCodes.STARTED)
     );
@@ -135,21 +147,27 @@ export default class Puzzle {
     switch (action) {
       case buttonTypes.SCRAMBLE:
         if (this.puzzleStatus === puzzleStatusCodes.STARTED) {
-          this.finishAttempt({ dnf: true });
+          this.input.end();
+          this.restartDialog.showModal();
+        } else {
+          this.restart();
         }
-        this.puzzleStatus = puzzleStatusCodes.SCRAMBLING;
-        this.fireworks.clear();
-        this.timer.reset();
-        this.stepper.reset();
-        this.scramble();
-        this.puzzleStatus = puzzleStatusCodes.READY;
-        this.updateCursor();
         break;
       case buttonTypes.SHOW_SCORE:
         this.scores.open();
         break;
     }
     this.buttons.enable([action]);
+  }
+
+  restart() {
+    this.puzzleStatus = puzzleStatusCodes.SCRAMBLING;
+    this.fireworks.clear();
+    this.timer.reset();
+    this.stepper.reset();
+    this.scramble();
+    this.puzzleStatus = puzzleStatusCodes.READY;
+    this.updateCursor();
   }
 
   initializeTileList() {

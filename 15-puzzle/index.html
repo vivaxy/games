@@ -16,6 +16,20 @@
 
   <body>
     <canvas class="js-canvas"></canvas>
+    <dialog
+      class="restart-dialog"
+      aria-labelledby="restart-heading"
+      aria-describedby="restart-description"
+    >
+      <h1 id="restart-heading">Restart game?</h1>
+      <p id="restart-description">
+        Your current attempt will be recorded as DNF.
+      </p>
+      <form method="dialog">
+        <button type="submit" value="cancel" autofocus>Cancel</button>
+        <button type="submit" value="restart">Restart</button>
+      </form>
+    </dialog>
     <dialog class="score-container" aria-labelledby="scores-heading">
       <header>
         <h1 id="scores-heading">Scores</h1>
