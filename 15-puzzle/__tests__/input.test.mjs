@@ -245,6 +245,66 @@ test('moving back, releasing far away or cancelling cannot trigger a click', (t)
   assert.equal(puzzle.timer.startingTime, null);
 });
 
+// The half-scale canvas puts the grid at [50, 410) × [160, 520) in CSS pixels.
+test('a drag starting outside any edge cannot move the board after entering', (t) => {
+  const { puzzle, pointer } = game(t);
+  const move = t.mock.method(puzzle, 'tryMove');
+  for (const [clientX, clientY] of [
+    [49, 300],
+    [410, 300],
+    [200, 159],
+    [200, 520],
+  ]) {
+    pointer('pointerdown', { clientX, clientY });
+    pointer('pointermove', cell(1, 2));
+    pointer('pointermove', cell(1, 1));
+    pointer('pointerup', cell(1, 1));
+  }
+  assert.equal(move.mock.callCount(), 0);
+  assert.equal(puzzle.stepper.getSteps(), 0);
+  assert.equal(puzzle.timer.startingTime, null);
+});
+
+test('crossing into a tile within the click tolerance cannot move it', (t) => {
+  const { puzzle, pointer } = game(t);
+  const { clientY } = cell(1, 0);
+  pointer('pointerdown', { clientX: 49.5, clientY });
+  pointer('pointerup', { clientX: 55.5, clientY });
+  assert.equal(puzzle.stepper.getSteps(), 0);
+  assert.equal(puzzle.timer.startingTime, null);
+});
+
+test('a drag from Scores and back does nothing, but a tap opens it', (t) => {
+  const { puzzle, pointer, click } = game(t);
+  const scores = { clientX: 320, clientY: 135, pointerType: 'touch' };
+  const open = t.mock.method(puzzle.scores, 'open', () => {});
+  pointer('pointerdown', scores);
+  pointer('pointermove', scores, { clientY: 230 });
+  pointer('pointermove', scores);
+  pointer('pointerup', scores);
+  assert.equal(open.mock.callCount(), 0);
+  assert.equal(puzzle.stepper.getSteps(), 0);
+  click(scores);
+  assert.equal(open.mock.callCount(), 1);
+});
+
+test('drags from grid padding and gaps continue outside and back', (t) => {
+  const { puzzle, pointer } = game(t);
+  for (const start of [
+    { clientX: 50, clientY: 160 },
+    { clientX: 409, clientY: 519 },
+    cell(1, 2.5),
+  ]) {
+    pointer('pointerdown', start);
+    pointer('pointermove', start, { clientX: start.clientX - 90 });
+    assert.equal(puzzle.findSpaceTile(), puzzle.tileList[1][2]);
+    pointer('pointermove', start);
+    pointer('pointerup', start);
+    assert.equal(puzzle.findSpaceTile(), puzzle.tileList[1][3]);
+  }
+  assert.equal(puzzle.stepper.getSteps(), 6);
+});
+
 test('fast drags count every crossed cell without hit tests or layout reads on move', (t) => {
   const { puzzle, pointer } = game(t);
   const bounds = t.mock.method(puzzle.input.canvas, 'getBoundingClientRect');

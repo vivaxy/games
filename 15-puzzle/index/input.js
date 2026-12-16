@@ -6,6 +6,9 @@ import {
   browserEvents,
   buttonTypes,
   clickTolerance,
+  gridX,
+  gridY,
+  gridSize,
 } from './configs.js';
 
 const keyDirections = new Map([
@@ -24,6 +27,9 @@ const keyButtons = new Map([
   ['h', buttonTypes.SHOW_SCORE],
 ]);
 
+const inGrid = ({ x, y }) =>
+  x >= gridX && x < gridX + gridSize && y >= gridY && y < gridY + gridSize;
+
 const withinClickTolerance = (start, e) => {
   const dx = e.clientX - start.clientX;
   const dy = e.clientY - start.clientY;
@@ -36,18 +42,20 @@ export default class Input extends EventEmitter {
 
     this.start = (e) => {
       if (this.press || !e.isPrimary || e.button !== 0) return;
-      if (e.target !== canvas && e.target !== document.body) return;
+      if (e.target !== canvas) return;
 
-      e.target.setPointerCapture(e.pointerId);
+      canvas.setPointerCapture(e.pointerId);
       this.bounds = canvas.getBoundingClientRect();
+      const point = this.getCoords(e);
       // The swipe origin advances after each step. The press origin stays fixed.
       this.press = {
         pointerId: e.pointerId,
         clientX: e.clientX,
         clientY: e.clientY,
-        canClick: e.target === canvas,
+        canClick: true,
+        startedInGrid: inGrid(point),
       };
-      this.resetPoint(this.getCoords(e));
+      this.resetPoint(point);
     };
 
     this.move = (e) => {
@@ -62,6 +70,7 @@ export default class Input extends EventEmitter {
       if (press.canClick && !withinClickTolerance(press, e)) {
         press.canClick = false;
       }
+      if (!press.startedInGrid) return;
       const point = this.getCoords(e);
       this.pointX = point.x;
       this.pointY = point.y;
@@ -73,11 +82,15 @@ export default class Input extends EventEmitter {
       if (e && press?.pointerId !== e.pointerId) return;
       this.press = null;
       this.resetPoint(this.invalidPoint);
-      this.emit(events.RESET_SPACE_TILE);
+      if (press?.startedInGrid) this.emit(events.RESET_SPACE_TILE);
 
       if (e?.type !== browserEvents.POINTER_UP) return;
       const point = this.getCoords(e);
-      if (press.canClick && withinClickTolerance(press, e)) {
+      if (
+        press.canClick &&
+        withinClickTolerance(press, e) &&
+        press.startedInGrid === inGrid(point)
+      ) {
         this.emit(events.CLICK, point);
       }
       if (e.pointerType === 'mouse') {
