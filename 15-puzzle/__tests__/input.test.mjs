@@ -4,8 +4,10 @@ import test from 'node:test';
 import {
   directions,
   events,
+  getTilePosition,
   movementThreshold,
   puzzleStatusCodes,
+  tileSize,
 } from '../index/configs.js';
 
 // Node cannot import the two browser modules from unpkg. The emitter passes
@@ -48,7 +50,19 @@ function game(t) {
     delete globalThis.window;
   });
 
-  const input = new Input({ canvas: new EventTarget() });
+  const canvas = {
+    width: 800,
+    height: 1200,
+    style: {},
+    setPointerCapture() {},
+    getBoundingClientRect: () => ({
+      left: 30,
+      top: 60,
+      width: 400,
+      height: 600,
+    }),
+  };
+  const input = new Input({ canvas });
   const puzzle = new Puzzle({ row: 4, col: 4, input });
   // Place the space two cells above the solved position.
   puzzle.move(directions.UP);
@@ -59,7 +73,33 @@ function game(t) {
     body.dispatchEvent(Object.assign(event, { key }, options));
     return event.defaultPrevented;
   };
-  return { puzzle, press };
+  const pointer = (type, point, options) => {
+    const event = new Event(type);
+    Object.defineProperty(event, 'target', { value: canvas });
+    body.dispatchEvent(
+      Object.assign(event, {
+        pointerId: 1,
+        pointerType: 'mouse',
+        isPrimary: true,
+        button: 0,
+        ...point,
+        ...options,
+      }),
+    );
+  };
+  const click = (point, options) => {
+    pointer('pointerdown', point, options);
+    pointer('pointerup', point, options);
+  };
+  return { puzzle, press, pointer, click };
+}
+
+function cell(rowIndex, colIndex) {
+  const { x, y } = getTilePosition({ rowIndex, colIndex });
+  return {
+    clientX: 30 + (x + tileSize / 2) / 2,
+    clientY: 60 + (y + tileSize / 2) / 2,
+  };
 }
 
 test('arrows and WASD move the space once without changing touch coordinates', (t) => {
@@ -154,4 +194,95 @@ test('R and Scramble each record exactly one DNF on an active attempt', (t) => {
   assert.ok(attempts.every(({ dnf, steps }) => dnf && steps === 1));
   assert.equal(puzzle.stepper.getSteps(), 0);
   assert.equal(puzzle.timer.startingTime, null);
+});
+
+test('clicks and taps move in line, count cells and stop on a solved board', (t) => {
+  const { puzzle, click } = game(t);
+  click(cell(1, 3));
+  click(cell(0, 1));
+  click(cell(1, 2.5));
+  click(cell(1, 0), { button: 2 });
+  assert.equal(puzzle.timer.startingTime, null);
+  click(cell(1, 0));
+  assert.equal(puzzle.findSpaceTile(), puzzle.tileList[1][0]);
+  assert.equal(puzzle.stepper.getSteps(), 3);
+  click(cell(1, 3), { pointerType: 'touch' });
+  click(cell(3, 3));
+  click(cell(3, 0));
+  assert.equal(puzzle.puzzleStatus, puzzleStatusCodes.WINNING);
+  assert.equal(puzzle.scores.history.attempts.length, 1);
+  assert.equal(puzzle.scores.history.attempts[0].steps, 8);
+  assert.equal(puzzle.findSpaceTile(), puzzle.tileList[3][3]);
+});
+
+test('the first pixel moves the space, but a click tolerates 6 CSS pixels', (t) => {
+  const { puzzle, pointer } = game(t);
+  const start = cell(1, 2);
+  pointer('pointerdown', start);
+  pointer('pointermove', start, { clientX: start.clientX - 1 });
+  puzzle.update();
+  assert.equal(puzzle.findSpaceTile().deltaX, -2);
+  assert.equal(puzzle.stepper.getSteps(), 0);
+  pointer('pointerup', start, { clientX: start.clientX - 6 });
+  assert.equal(puzzle.stepper.getSteps(), 1);
+});
+
+test('moving back, releasing far away or cancelling cannot trigger a click', (t) => {
+  const { puzzle, pointer } = game(t);
+  const start = cell(1, 1);
+  pointer('pointerdown', start);
+  pointer('pointermove', start, { clientX: start.clientX + 7 });
+  pointer('pointermove', start);
+  pointer('pointerup', start);
+  pointer('pointerdown', start);
+  pointer('pointerup', start, { clientX: start.clientX + 7 });
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    pointer('pointerdown', start);
+    pointer(type, start);
+    pointer('pointerup', start);
+  }
+  assert.equal(puzzle.stepper.getSteps(), 0);
+  assert.equal(puzzle.timer.startingTime, null);
+});
+
+test('fast drags count every crossed cell without hit tests or layout reads on move', (t) => {
+  const { puzzle, pointer } = game(t);
+  const bounds = t.mock.method(puzzle.input.canvas, 'getBoundingClientRect');
+  const hit = t.mock.method(puzzle, 'getTileMove');
+  pointer('pointerdown', cell(1, 3));
+  pointer('pointermove', cell(1, 0), { pointerId: 2 });
+  assert.equal(puzzle.stepper.getSteps(), 0);
+  pointer('pointermove', cell(1, 0));
+  assert.equal(puzzle.stepper.getSteps(), 3);
+  pointer('pointermove', cell(1, 3));
+  assert.equal(hit.mock.callCount(), 0);
+  pointer('pointerup', cell(1, 3));
+  assert.equal(bounds.mock.callCount(), 1);
+  assert.equal(puzzle.stepper.getSteps(), 6);
+});
+
+test('a fast drag stops at the board edge and responds immediately on reversal', (t) => {
+  const { puzzle, pointer } = game(t);
+  pointer('pointerdown', cell(1, 3));
+  pointer('pointermove', cell(1, 0), { clientX: -100 });
+  const space = puzzle.findSpaceTile();
+  assert.equal(space, puzzle.tileList[1][0]);
+  assert.equal(space.deltaX, 0);
+  pointer('pointermove', cell(1, 0), { clientX: -95 });
+  assert.equal(space.deltaX, 10);
+  pointer('pointerup', cell(1, 0), { clientX: -95 });
+  assert.equal(puzzle.stepper.getSteps(), 3);
+});
+
+test('the cursor follows legal moves, including changes under a stationary mouse', (t) => {
+  const { puzzle, press, pointer } = game(t);
+  const { style } = puzzle.input.canvas;
+  pointer('pointermove', cell(1, 2));
+  assert.equal(style.cursor, 'pointer');
+  press('ArrowLeft');
+  assert.equal(style.cursor, '');
+  press('ArrowRight');
+  assert.equal(style.cursor, 'pointer');
+  pointer('pointermove', cell(1, 2.5));
+  assert.equal(style.cursor, '');
 });

@@ -4,6 +4,7 @@ import {
   events,
   movementThreshold,
   tileSpacing,
+  getTilePosition,
   size,
   buttonTypes,
   directions,
@@ -24,6 +25,14 @@ const offsets = {
   [directions.RIGHT]: { x: 1, y: 0 },
   [directions.DOWN]: { x: 0, y: 1 },
 };
+
+const cellSize = tileSize + tileSpacing;
+
+function clampDrag(delta, index) {
+  const min = -index * cellSize;
+  const max = (size - 1 - index) * cellSize;
+  return Math.max(min, Math.min(delta, max));
+}
 
 export default class Puzzle {
   constructor({ ctx, row, col, input }) {
@@ -47,19 +56,13 @@ export default class Puzzle {
 
   initializeInput() {
     this.input.on(events.TRY_MOVE, (eventType, { direction, point }) => {
-      if (
-        [puzzleStatusCodes.SCRAMBLING, puzzleStatusCodes.WINNING].includes(
-          this.puzzleStatus,
-        )
-      ) {
-        return;
-      }
+      if (!this.canMove()) return;
       if (point) {
         this.tryMove(direction, point);
-        const distance = offsets[direction].x ? point.deltaX : point.deltaY;
-        if (Math.abs(distance) <= movementThreshold) return;
+      } else {
+        this.move(direction);
+        this.updateCursor();
       }
-      this.move(direction, point);
     });
     this.input.on(events.RESET_SPACE_TILE, () => {
       const tile = this.findSpaceTile();
@@ -68,14 +71,62 @@ export default class Puzzle {
     this.input.on(events.BUTTON, (eventType, action) => {
       this.handleButton(action);
     });
+    this.input.on(events.HOVER, (eventType, point) => {
+      this.hoverPoint = point;
+      this.updateCursor();
+    });
     this.input.on(events.CLICK, (eventType, point) => {
       const action = this.buttons.hitButton(point);
       if (action) {
         this.handleButton(action);
       } else if (this.copyright.hit(point)) {
         location.href = 'https://vivaxyblog.github.io/';
+      } else {
+        const move = this.getTileMove(point);
+        if (!move) return;
+        for (let i = 0; i < move.steps && this.canMove(); i++) {
+          this.move(move.direction);
+        }
       }
     });
+  }
+
+  canMove() {
+    return (
+      !this.scores.panel.open &&
+      (this.puzzleStatus === puzzleStatusCodes.READY ||
+        this.puzzleStatus === puzzleStatusCodes.STARTED)
+    );
+  }
+
+  getTileMove(point) {
+    if (!this.canMove()) return;
+    const { rowIndex, colIndex } = this.findSpaceTile();
+    for (const direction in offsets) {
+      const { x, y } = offsets[direction];
+      for (let steps = 1; steps < size; steps++) {
+        const tile = this.tileList[rowIndex + y * steps]?.[
+          colIndex + x * steps
+        ];
+        if (!tile) break;
+        const { x: left, y: top } = getTilePosition(tile);
+        if (
+          point.x >= left &&
+          point.x < left + tileSize &&
+          point.y >= top &&
+          point.y < top + tileSize
+        ) {
+          return { direction, steps };
+        }
+      }
+    }
+  }
+
+  updateCursor() {
+    if (!this.hoverPoint || this.input.press) return;
+    this.input.canvas.style.cursor = this.getTileMove(this.hoverPoint)
+      ? 'pointer'
+      : '';
   }
 
   handleButton(action) {
@@ -89,6 +140,7 @@ export default class Puzzle {
         this.stepper.reset();
         this.scramble();
         this.puzzleStatus = puzzleStatusCodes.READY;
+        this.updateCursor();
         break;
       case buttonTypes.SHOW_SCORE:
         this.scores.open();
@@ -121,24 +173,22 @@ export default class Puzzle {
 
   tryMove(direction, point) {
     const tile = this.findSpaceTile();
-    if (tile.colIndex >= size - 1 && point.deltaX > 0) {
-      this.input.setStartPoint({ x: tile.x });
-      point.deltaX = 0;
+    // A new drag takes over from any unfinished return animation.
+    tile.animationStartTime = null;
+    tile.deltaX = clampDrag(point.deltaX, tile.colIndex);
+    tile.deltaY = clampDrag(point.deltaY, tile.rowIndex);
+    if (tile.deltaX !== point.deltaX || tile.deltaY !== point.deltaY) {
+      this.input.setStartPoint({
+        x: point.x - tile.deltaX,
+        y: point.y - tile.deltaY,
+      });
     }
-    if (tile.colIndex <= 0 && point.deltaX < 0) {
-      this.input.setStartPoint({ x: tile.x });
-      point.deltaX = 0;
+    // One fast pointer move can cross several cells between frames.
+    let distance = Math.abs(offsets[direction].x ? tile.deltaX : tile.deltaY);
+    while (distance > movementThreshold && this.canMove()) {
+      this.move(direction, point);
+      distance -= cellSize;
     }
-    if (tile.rowIndex <= 0 && point.deltaY < 0) {
-      this.input.setStartPoint({ y: tile.y });
-      point.deltaY = 0;
-    }
-    if (tile.rowIndex >= size - 1 && point.deltaY > 0) {
-      this.input.setStartPoint({ y: tile.y });
-      point.deltaY = 0;
-    }
-    tile.deltaX = point.deltaX;
-    tile.deltaY = point.deltaY;
   }
 
   swapTiles(

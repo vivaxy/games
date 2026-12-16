@@ -1,5 +1,4 @@
 import {
-  browserEvents,
   gridSize,
   gridX,
   gridY,
@@ -27,16 +26,6 @@ export default class Scores {
     this.statisticsBody = this.panel.querySelector('.js-statistics');
     this.attemptsBody = this.panel.querySelector('.js-attempts');
     this.storageStatus = this.panel.querySelector('.js-storage-status');
-    for (const type of [
-      browserEvents.TOUCH_START,
-      browserEvents.TOUCH_MOVE,
-      browserEvents.TOUCH_END,
-      browserEvents.TOUCH_CANCEL,
-    ]) {
-      this.panel.addEventListener(type, (event) => event.stopPropagation(), {
-        passive: true,
-      });
-    }
     window.addEventListener('storage', (event) => {
       if (
         event.key === null ||

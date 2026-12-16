@@ -78,6 +78,7 @@ export const tileTypes = {
 };
 
 export const movementThreshold = (tileSize + tileSpacing) / 2;
+export const clickTolerance = 6; // CSS pixels
 
 export const directions = {
   LEFT: 'LEFT',
@@ -91,16 +92,17 @@ export const events = {
   TRY_MOVE: 'TRY_MOVE',
   RESET_SPACE_TILE: 'RESET_SPACE_TILE',
   CLICK: 'CLICK',
+  HOVER: 'HOVER',
   BUTTON: 'BUTTON',
   RESIZE_CANVAS: 'RESIZE_CANVAS',
 };
 
 export const browserEvents = {
-  TOUCH_START: 'touchstart',
-  TOUCH_MOVE: 'touchmove',
-  TOUCH_END: 'touchend',
-  TOUCH_CANCEL: 'touchcancel',
-  CLICK: 'click',
+  POINTER_DOWN: 'pointerdown',
+  POINTER_MOVE: 'pointermove',
+  POINTER_UP: 'pointerup',
+  POINTER_CANCEL: 'pointercancel',
+  LOST_POINTER_CAPTURE: 'lostpointercapture',
   KEY_DOWN: 'keydown',
   RESIZE: 'resize',
   ORIENTATION_CHANGE: 'orientationchange',

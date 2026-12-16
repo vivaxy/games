@@ -1,6 +1,12 @@
 import EventEmitter from 'https://unpkg.com/event-based-framework/class/event-emitter.js';
 
-import { directions, events, browserEvents, buttonTypes } from './configs.js';
+import {
+  directions,
+  events,
+  browserEvents,
+  buttonTypes,
+  clickTolerance,
+} from './configs.js';
 
 const keyDirections = new Map([
   ['arrowup', directions.UP],
@@ -18,13 +24,10 @@ const keyButtons = new Map([
   ['h', buttonTypes.SHOW_SCORE],
 ]);
 
-const getCoords = (canvas, e) => {
-  const { clientX, clientY } = e.changedTouches ? e.changedTouches[0] : e;
-  const { left, top, width, height } = canvas.getBoundingClientRect();
-  return {
-    x: ((clientX - left) * canvas.width) / width,
-    y: ((clientY - top) * canvas.height) / height,
-  };
+const withinClickTolerance = (start, e) => {
+  const dx = e.clientX - start.clientX;
+  const dy = e.clientY - start.clientY;
+  return dx * dx + dy * dy <= clickTolerance * clickTolerance;
 };
 
 export default class Input extends EventEmitter {
@@ -32,24 +35,54 @@ export default class Input extends EventEmitter {
     super();
 
     this.start = (e) => {
-      const point = getCoords(canvas, e);
-      this.resetPoint(point);
+      if (this.press || !e.isPrimary || e.button !== 0) return;
+      if (e.target !== canvas && e.target !== document.body) return;
+
+      e.target.setPointerCapture(e.pointerId);
+      this.bounds = canvas.getBoundingClientRect();
+      // The swipe origin advances after each step. The press origin stays fixed.
+      this.press = {
+        pointerId: e.pointerId,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        canClick: e.target === canvas,
+      };
+      this.resetPoint(this.getCoords(e));
     };
 
     this.move = (e) => {
-      const point = getCoords(canvas, e);
+      const { press } = this;
+      if (!press) {
+        if (e.pointerType === 'mouse' && !e.buttons && e.target === canvas) {
+          this.emit(events.HOVER, this.getCoords(e));
+        }
+        return;
+      }
+      if (e.pointerId !== press.pointerId) return;
+      if (press.canClick && !withinClickTolerance(press, e)) {
+        press.canClick = false;
+      }
+      const point = this.getCoords(e);
       this.pointX = point.x;
       this.pointY = point.y;
       this.tryMove();
     };
 
-    this.end = () => {
+    this.end = (e) => {
+      const { press } = this;
+      if (e && press?.pointerId !== e.pointerId) return;
+      this.press = null;
       this.resetPoint(this.invalidPoint);
       this.emit(events.RESET_SPACE_TILE);
-    };
 
-    this.click = (e) => {
-      this.emit(events.CLICK, getCoords(canvas, e));
+      if (e?.type !== browserEvents.POINTER_UP) return;
+      const point = this.getCoords(e);
+      if (press.canClick && withinClickTolerance(press, e)) {
+        this.emit(events.CLICK, point);
+      }
+      if (e.pointerType === 'mouse') {
+        this.emit(events.HOVER, point);
+      }
     };
 
     this.keyDown = (e) => {
@@ -79,11 +112,9 @@ export default class Input extends EventEmitter {
     };
 
     this.resize = () => {
+      this.bounds = null;
       this.emit(events.RESIZE_CANVAS);
-    };
-
-    this.orientationChange = () => {
-      this.emit(events.RESIZE_CANVAS);
+      if (this.press) this.end();
     };
 
     this.canvas = canvas;
@@ -95,30 +126,29 @@ export default class Input extends EventEmitter {
   }
 
   initialize() {
-    const { canvas } = this;
     const element = document.body;
-    element.addEventListener(browserEvents.TOUCH_START, this.start, {
-      passive: true,
-    });
-    element.addEventListener(browserEvents.TOUCH_MOVE, this.move, {
-      passive: true,
-    });
-    element.addEventListener(browserEvents.TOUCH_END, this.end, {
-      passive: true,
-    });
-    element.addEventListener(browserEvents.TOUCH_CANCEL, this.end, {
-      passive: true,
-    });
-    canvas.addEventListener(browserEvents.CLICK, this.click, { passive: true });
+    element.addEventListener(browserEvents.POINTER_DOWN, this.start);
+    element.addEventListener(browserEvents.POINTER_MOVE, this.move);
+    element.addEventListener(browserEvents.POINTER_UP, this.end);
+    element.addEventListener(browserEvents.POINTER_CANCEL, this.end);
+    element.addEventListener(browserEvents.LOST_POINTER_CAPTURE, this.end);
     element.addEventListener(browserEvents.KEY_DOWN, this.keyDown);
     window.addEventListener(browserEvents.RESIZE, this.resize, {
       passive: true,
     });
-    window.addEventListener(
-      browserEvents.ORIENTATION_CHANGE,
-      this.orientationChange,
-      { passive: true },
-    );
+    window.addEventListener(browserEvents.ORIENTATION_CHANGE, this.resize, {
+      passive: true,
+    });
+  }
+
+  getCoords({ clientX, clientY }) {
+    const { canvas } = this;
+    if (!this.bounds) this.bounds = canvas.getBoundingClientRect();
+    const { left, top, width, height } = this.bounds;
+    return {
+      x: ((clientX - left) * canvas.width) / width,
+      y: ((clientY - top) * canvas.height) / height,
+    };
   }
 
   getDirection() {
@@ -158,6 +188,7 @@ export default class Input extends EventEmitter {
   }
 
   moveStartPoint({ x, y }) {
+    if (this.press) this.press.canClick = false;
     this.startPointX += x;
     this.startPointY += y;
   }

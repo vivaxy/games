@@ -3,7 +3,7 @@
  * @author vivaxy
  */
 
-import { browserEvents, events, puzzleStatusCodes } from './index/configs.js';
+import { events, puzzleStatusCodes } from './index/configs.js';
 import Canvas from './index/canvas.js';
 import Puzzle from './index/puzzle.js';
 import Input from './index/input.js';
@@ -15,10 +15,6 @@ class Game {
     const puzzle = new Puzzle({ ctx: canvas.getCtx(), row, col, input });
     this.canvas = canvas;
     this.puzzle = puzzle;
-    // disable scroll. // weixin need this
-    document.body.addEventListener(browserEvents.TOUCH_MOVE, (e) => {
-      e.preventDefault();
-    }, { passive: false });
     input.on(events.RESIZE_CANVAS, () => {
       canvas.updatePosition();
     });
