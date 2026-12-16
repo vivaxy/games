@@ -168,12 +168,16 @@ test('only swipes require crossing the movement threshold', (t) => {
 
 test('rapid moves finish once and R leaves the solved result intact', (t) => {
   const { puzzle, press } = game(t);
+  const play = t.mock.method(puzzle.fireworks, 'play');
   press('s');
+  assert.equal(play.mock.callCount(), 0);
   press('ArrowDown');
   press('ArrowLeft');
+  assert.equal(play.mock.callCount(), 1);
   assert.equal(puzzle.puzzleStatus, puzzleStatusCodes.WINNING);
   assert.equal(puzzle.stepper.getSteps(), 2);
   press('r');
+  assert.equal(puzzle.fireworks.burst, null);
   assert.equal(puzzle.puzzleStatus, puzzleStatusCodes.READY);
   const { attempts } = puzzle.scores.history;
   assert.equal(attempts.length, 1);
@@ -183,6 +187,7 @@ test('rapid moves finish once and R leaves the solved result intact', (t) => {
 
 test('R and Scramble each record exactly one DNF on an active attempt', (t) => {
   const { puzzle, press } = game(t);
+  const play = t.mock.method(puzzle.fireworks, 'play');
   t.mock.method(Math, 'random', () => 0.3);
   press('s');
   press('r');
@@ -192,6 +197,7 @@ test('R and Scramble each record exactly one DNF on an active attempt', (t) => {
   const { attempts } = puzzle.scores.history;
   assert.equal(attempts.length, 2);
   assert.ok(attempts.every(({ dnf, steps }) => dnf && steps === 1));
+  assert.equal(play.mock.callCount(), 0);
   assert.equal(puzzle.stepper.getSteps(), 0);
   assert.equal(puzzle.timer.startingTime, null);
 });
@@ -210,9 +216,40 @@ test('clicks and taps move in line, count cells and stop on a solved board', (t)
   click(cell(3, 3));
   click(cell(3, 0));
   assert.equal(puzzle.puzzleStatus, puzzleStatusCodes.WINNING);
+  assert.ok(puzzle.fireworks.burst);
   assert.equal(puzzle.scores.history.attempts.length, 1);
   assert.equal(puzzle.scores.history.attempts[0].steps, 8);
   assert.equal(puzzle.findSpaceTile(), puzzle.tileList[3][3]);
+});
+
+test('the last drag settles before release and the result outlasts the fireworks', (t) => {
+  const { puzzle, pointer } = game(t);
+  let now = 1000;
+  t.mock.method(Date.prototype, 'getTime', () => now);
+  t.mock.method(performance, 'now', () => now);
+  const start = cell(1, 3);
+  const end = { ...start, clientY: start.clientY + 140 };
+  pointer('pointerdown', start);
+  pointer('pointermove', start, { clientY: start.clientY + 90 });
+  now += 250;
+  pointer('pointermove', end);
+  assert.equal(puzzle.puzzleStatus, puzzleStatusCodes.WINNING);
+  assert.notEqual(puzzle.findSpaceTile().deltaY, 0);
+  const { attempts } = puzzle.scores.history;
+  assert.equal(attempts[0].timeMs, 250);
+  now += 150;
+  puzzle.update();
+  assert.equal(puzzle.findSpaceTile().deltaY, 0);
+  assert.ok(puzzle.fireworks.burst);
+  now += 6500;
+  puzzle.fireworks.render();
+  assert.equal(puzzle.fireworks.burst, null);
+  pointer('pointerup', end);
+  puzzle.update();
+  assert.equal(puzzle.findSpaceTile(), puzzle.tileList[3][3]);
+  assert.equal(puzzle.stepper.getSteps(), 2);
+  assert.equal(puzzle.timer.getTime(), 250);
+  assert.equal(attempts.length, 1);
 });
 
 test('the first pixel moves the space, but a click tolerates 6 CSS pixels', (t) => {

@@ -18,6 +18,7 @@ import Timer from './puzzle/timer.js';
 import Stepper from './puzzle/stepper.js';
 import Scores from './puzzle/scores.js';
 import Copyright from './puzzle/copyright.js';
+import Fireworks from './puzzle/fireworks.js';
 
 const offsets = {
   [directions.LEFT]: { x: -1, y: 0 },
@@ -47,6 +48,7 @@ export default class Puzzle {
     this.stepper = new Stepper({ ctx });
     this.scores = new Scores({ ctx });
     this.copyright = new Copyright({ ctx });
+    this.fireworks = new Fireworks({ ctx });
 
     this.tileList = this.initializeTileList();
     this.initializeInput();
@@ -136,6 +138,7 @@ export default class Puzzle {
           this.finishAttempt({ dnf: true });
         }
         this.puzzleStatus = puzzleStatusCodes.SCRAMBLING;
+        this.fireworks.clear();
         this.timer.reset();
         this.stepper.reset();
         this.scramble();
@@ -234,7 +237,7 @@ export default class Puzzle {
       return;
     }
     this.swapTiles(space, target);
-    if (point) {
+    if (point && this.puzzleStatus !== puzzleStatusCodes.WINNING) {
       this.input.moveStartPoint({
         x: x * (tileSize + tileSpacing),
         y: y * (tileSize + tileSpacing),
@@ -290,6 +293,7 @@ export default class Puzzle {
     stepper.render();
     scores.render();
     copyright.render();
+    this.fireworks.render();
   }
 
   update() {
@@ -324,6 +328,7 @@ export default class Puzzle {
     if (winning) {
       this.puzzleStatus = puzzleStatusCodes.WINNING;
       this.finishAttempt({ dnf: false });
+      this.fireworks.play();
     }
   }
 
