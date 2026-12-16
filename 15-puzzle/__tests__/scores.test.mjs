@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { storageKeys } from '../index/configs.js';
+import { stepperLeft, stepperWidth, storageKeys } from '../index/configs.js';
 import ScoreHistory, { DNF, getStatistics } from '../index/score-history.js';
+import Stepper from '../index/puzzle/stepper.js';
 import Timer from '../index/puzzle/timer.js';
 
 function stats(...times) {
@@ -55,6 +56,37 @@ test('Ao12 trims one result on either end and rounds the remaining ten to millis
   });
   assert.equal(stats(...first, DNF).Ao12.current, 1006);
   assert.equal(stats(...first, DNF, DNF).Ao12.current, DNF);
+});
+
+test('the step count grows left while Steps stays at the right edge', () => {
+  const draws = [];
+  const stepper = new Stepper({
+    ctx: {
+      fillText(text, x, y) {
+        draws.push({
+          text,
+          x,
+          y,
+          align: this.textAlign,
+          size: parseFloat(this.font),
+        });
+      },
+    },
+  });
+  for (const count of [0, 42, 128]) {
+    stepper.steps = count;
+    stepper.render();
+  }
+  const [number, label] = draws;
+  assert.equal(number.align, 'right');
+  assert.equal(label.align, 'right');
+  assert.equal(label.text, 'Steps');
+  assert.equal(label.x, stepperLeft + stepperWidth);
+  assert.ok(number.x < label.x && number.size > label.size);
+  assert.deepEqual(
+    draws,
+    ['0', '42', '128'].flatMap((text) => [{ ...number, text }, label]),
+  );
 });
 
 test('stop samples the final move between frames and keeps that time until reset', (t) => {
