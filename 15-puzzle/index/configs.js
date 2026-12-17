@@ -121,5 +121,6 @@ export const puzzleStatusCodes = {
 
 export const storageKeys = {
   USERNAME: '@15-puzzle/username',
+  HISTORY: '@15-puzzle/history',
   ATTEMPT_PREFIX: '@15-puzzle/attempt/',
 };

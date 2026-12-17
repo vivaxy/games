@@ -30,36 +30,90 @@ export function getStatistics(attempts) {
   };
 }
 
-function readAttempt(value) {
+function attemptData(attempt) {
+  if (!attempt) return null;
+  const { dnf, timeMs, steps, endedAt } = attempt;
+  if (
+    typeof dnf === 'boolean' &&
+    Number.isSafeInteger(timeMs) &&
+    timeMs >= 0 &&
+    Number.isSafeInteger(steps) &&
+    steps > 0 &&
+    Number.isSafeInteger(endedAt) &&
+    Number.isFinite(new Date(endedAt).getTime())
+  ) {
+    return { dnf, timeMs, steps, endedAt };
+  }
+  return null;
+}
+
+function readAttempt(value, restoreId) {
   try {
     const attempt = JSON.parse(value);
-    if (
-      attempt &&
-      typeof attempt.dnf === 'boolean' &&
-      Number.isSafeInteger(attempt.timeMs) &&
-      attempt.timeMs >= 0 &&
-      Number.isSafeInteger(attempt.steps) &&
-      attempt.steps > 0 &&
-      Number.isSafeInteger(attempt.endedAt) &&
-      Number.isFinite(new Date(attempt.endedAt).getTime())
-    ) {
-      return attempt;
-    }
+    if (attempt?.restoreId === restoreId) return attemptData(attempt);
   } catch {
     // A damaged entry can be skipped independently of the remaining attempts.
   }
   return null;
 }
 
+function readBackup(text) {
+  let file;
+  try {
+    file = JSON.parse(text);
+  } catch {
+    throw new Error('Invalid JSON file.');
+  }
+  if (file?.game !== '15-puzzle' || !Array.isArray(file.attempts)) {
+    throw new Error('Choose a 15 Puzzle scores file.');
+  }
+  if (file.version !== 1) throw new Error('Unsupported scores file version.');
+  if (!file.attempts.length) throw new Error('This backup has no attempts.');
+
+  const keys = new Set();
+  return file.attempts
+    .map((entry, index) => {
+      const key = entry?.key;
+      const data = attemptData(entry);
+      if (
+        !data ||
+        typeof key !== 'string' ||
+        !key.startsWith(storageKeys.ATTEMPT_PREFIX) ||
+        !key.slice(storageKeys.ATTEMPT_PREFIX.length).trim()
+      ) {
+        throw new Error(`Invalid attempt at row ${index + 1}.`);
+      }
+      if (keys.has(key)) {
+        throw new Error(`Duplicate attempt at row ${index + 1}.`);
+      }
+      keys.add(key);
+      return { ...data, key };
+    })
+    .sort(byFinishTime);
+}
+
 function byFinishTime(a, b) {
   return a.endedAt - b.endedAt || a.key.localeCompare(b.key);
+}
+
+function randomId() {
+  return crypto.getRandomValues(new Uint32Array(3)).join('-');
+}
+
+function attemptKeys(storage) {
+  const keys = [];
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i);
+    if (key?.startsWith(storageKeys.ATTEMPT_PREFIX)) keys.push(key);
+  }
+  return keys;
 }
 
 export default class ScoreHistory {
   constructor() {
     this.attempts = [];
     this.unsaved = [];
-    this.tabId = crypto.getRandomValues(new Uint32Array(3)).join('-');
+    this.tabId = randomId();
     this.sequence = 0;
     this.reload();
   }
@@ -67,32 +121,100 @@ export default class ScoreHistory {
   reload() {
     try {
       const storage = window.localStorage;
-      const attempts = this.unsaved.slice();
-      for (let i = 0; i < storage.length; i++) {
-        const key = storage.key(i);
-        if (key?.startsWith(storageKeys.ATTEMPT_PREFIX)) {
-          const attempt = readAttempt(storage.getItem(key));
-          if (attempt) attempts.push({ ...attempt, key });
-        }
+      const snapshot = storage.getItem(storageKeys.HISTORY);
+      const { restoreId, attempts = [] } = JSON.parse(snapshot) ?? {};
+      for (const key of attemptKeys(storage)) {
+        const attempt = readAttempt(storage.getItem(key), restoreId);
+        if (attempt) attempts.push({ ...attempt, key });
       }
-      this.attempts = attempts.sort(byFinishTime);
+      if (this.restoreId !== restoreId) this.unsaved = [];
+      this.snapshot = snapshot;
+      this.restoreId = restoreId;
+      this.attempts = attempts.concat(this.unsaved).sort(byFinishTime);
       this.readFailed = false;
     } catch {
       this.readFailed = true;
     }
   }
 
+  nextKey() {
+    let key;
+    do {
+      const sequence = String(this.sequence++).padStart(12, '0');
+      key = `${storageKeys.ATTEMPT_PREFIX}${this.tabId}/${sequence}`;
+    } while (this.attempts.some((entry) => entry.key === key));
+    return key;
+  }
+
   add(attempt) {
-    const sequence = String(this.sequence++).padStart(12, '0');
-    const key = `${storageKeys.ATTEMPT_PREFIX}${this.tabId}/${sequence}`;
-    const entry = { ...attempt, key };
+    const entry = { ...attempt };
     try {
-      window.localStorage.setItem(key, JSON.stringify(attempt));
+      const storage = window.localStorage;
+      // Another tab may have restored a backup before its storage event arrives.
+      if (storage.getItem(storageKeys.HISTORY) !== this.snapshot) this.reload();
+      entry.key = this.nextKey();
+      storage.setItem(
+        entry.key,
+        JSON.stringify({ ...attempt, restoreId: this.restoreId }),
+      );
     } catch {
+      entry.key ??= this.nextKey();
       this.unsaved.push(entry);
     }
     this.attempts.push(entry);
     this.attempts.sort(byFinishTime);
+  }
+
+  exportJSON() {
+    this.reload();
+    return JSON.stringify({
+      game: '15-puzzle',
+      version: 1,
+      attempts: this.attempts,
+    });
+  }
+
+  prepareImport(text) {
+    const attempts = readBackup(text);
+    const original = this.exportJSON();
+    if (this.readFailed) throw new Error('Cannot read local scores.');
+    return {
+      localCount: this.attempts.length,
+      backupCount: attempts.length,
+      confirm: () => {
+        if (this.exportJSON() !== original || this.readFailed) {
+          throw new Error(
+            'Local scores changed. Please import the file again.',
+          );
+        }
+        this.replace(attempts);
+      },
+    };
+  }
+
+  replace(attempts) {
+    const restoreId = randomId();
+    const snapshot = JSON.stringify({ restoreId, attempts });
+    let oldKeys;
+    try {
+      const storage = window.localStorage;
+      oldKeys = attemptKeys(storage);
+      // Publish the entire backup in one write before touching the old scores.
+      storage.setItem(storageKeys.HISTORY, snapshot);
+    } catch {
+      throw new Error(
+        'Could not save the backup. Check browser storage. Your scores are unchanged.',
+      );
+    }
+    this.restoreId = restoreId;
+    this.snapshot = snapshot;
+    this.unsaved = [];
+    this.attempts = attempts;
+    try {
+      for (const key of oldKeys) window.localStorage.removeItem(key);
+    } catch {
+      // The restore ID already excludes old attempts if cleanup is interrupted.
+    }
   }
 
   get storageUnavailable() {

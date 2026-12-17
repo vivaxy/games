@@ -106,7 +106,7 @@ test('stop samples the final move between frames and keeps that time until reset
   assert.equal(timer.getTime(), 0);
 });
 
-test('independent writers reload in order and unsaved attempts survive storage errors in the tab', (t) => {
+function mockStorage(t) {
   const entries = new Map();
   const storage = {
     get length() {
@@ -115,11 +115,17 @@ test('independent writers reload in order and unsaved attempts survive storage e
     key: (i) => [...entries.keys()][i],
     getItem: (key) => entries.get(key) ?? null,
     setItem: (key, value) => entries.set(key, value),
+    removeItem: (key) => entries.delete(key),
   };
   globalThis.window = { localStorage: storage };
   t.after(() => {
     delete globalThis.window;
   });
+  return { entries, storage };
+}
+
+test('independent writers reload in order and unsaved attempts survive storage errors in the tab', (t) => {
+  const { entries, storage } = mockStorage(t);
   const first = new ScoreHistory();
   const second = new ScoreHistory();
   const attempt = { timeMs: 1000, steps: 3, endedAt: 100, dnf: false };
@@ -144,4 +150,167 @@ test('independent writers reload in order and unsaved attempts survive storage e
   assert.equal(first.storageUnavailable, true);
   assert.equal(first.attempts.length, 4);
   assert.equal(new ScoreHistory().attempts.length, 3);
+});
+
+const result = { timeMs: 1000, steps: 3, endedAt: 100, dnf: false };
+const key = storageKeys.ATTEMPT_PREFIX + '1-2-3/000000000000';
+
+function backup(...attempts) {
+  return JSON.stringify({ game: '15-puzzle', version: 1, attempts });
+}
+
+test('confirmation restores the exact backup, including IDs, DNF and statistics', (t) => {
+  const { entries, storage } = mockStorage(t);
+  const source = new ScoreHistory();
+  for (let i = 0; i < 13; i++) {
+    source.add({ ...result, endedAt: i, timeMs: i * 150, dnf: i === 6 });
+  }
+  const file = source.exportJSON();
+  assert.deepEqual(JSON.parse(file), {
+    game: '15-puzzle',
+    version: 1,
+    attempts: source.attempts,
+  });
+
+  entries.clear();
+  entries.set(storageKeys.USERNAME, 'player');
+  const target = new ScoreHistory();
+  target.add(result);
+  const before = new Map(entries);
+  const write = t.mock.method(storage, 'setItem');
+  const pending = target.prepareImport(file);
+  assert.equal(pending.localCount, 1);
+  assert.equal(pending.backupCount, 13);
+  assert.deepEqual(entries, before);
+  assert.equal(write.mock.callCount(), 0);
+  pending.confirm();
+  assert.equal(write.mock.callCount(), 1);
+  assert.equal(entries.get(storageKeys.USERNAME), 'player');
+  assert.equal(entries.size, 2);
+  assert.deepEqual(target.attempts, source.attempts);
+  const restored = new ScoreHistory();
+  assert.deepEqual(restored.attempts, source.attempts);
+  assert.deepEqual(
+    getStatistics(restored.attempts),
+    getStatistics(source.attempts),
+  );
+  restored.prepareImport(file).confirm();
+  assert.equal(restored.exportJSON(), file);
+});
+
+test('only backup contents survive, even when a local key matches', (t) => {
+  const { entries } = mockStorage(t);
+  const target = new ScoreHistory();
+  target.add(result);
+  target.add({ ...result, endedAt: 500 });
+  const earlier = { ...target.attempts[0], endedAt: 99, dnf: true };
+  const other = { ...result, key };
+  target.prepareImport(backup(other, earlier)).confirm();
+  assert.deepEqual(new ScoreHistory().attempts, [earlier, other]);
+  assert.equal(entries.size, 1);
+});
+
+test('empty, malformed and duplicate records fail before confirmation or writes', (t) => {
+  const { entries, storage } = mockStorage(t);
+  const target = new ScoreHistory();
+  target.add(result);
+  const next = { ...result, key };
+  const before = new Map(entries);
+  const write = t.mock.method(storage, 'setItem');
+  for (const file of [
+    '{',
+    'null',
+    '{}',
+    backup(),
+    backup(next).replace('15-puzzle', 'another-game'),
+    backup(next).replace('"version":1', '"version":2'),
+    backup(next, null),
+    backup(next, { ...next, key: storageKeys.USERNAME }),
+    backup(next, { ...next, key: storageKeys.ATTEMPT_PREFIX }),
+    backup(next, next),
+    backup(next, { ...next, steps: 4 }),
+    ...[
+      { steps: 0 },
+      { timeMs: -1 },
+      { endedAt: 9e15 },
+      { dnf: 0 },
+    ].map((invalid) => backup(next, { ...next, key: key + '2', ...invalid })),
+  ]) {
+    assert.throws(
+      () => target.prepareImport(file),
+      /file|attempt|empty/i,
+      file,
+    );
+  }
+  assert.equal(write.mock.callCount(), 0);
+  assert.deepEqual(entries, before);
+});
+
+test('a failed replacement preserves stored and memory-only history', (t) => {
+  const { entries, storage } = mockStorage(t);
+  const target = new ScoreHistory();
+  target.prepareImport(backup({ ...result, key })).confirm();
+  target.add(result);
+  const before = new Map(entries);
+  const write = t.mock.method(storage, 'setItem', () => {
+    throw new Error('Storage full');
+  });
+  target.add({ ...result, endedAt: 101 });
+  const file = target.exportJSON();
+  assert.equal(JSON.parse(file).attempts.length, 3);
+  const pending = target.prepareImport(backup({ ...result, key, steps: 9 }));
+  assert.throws(() => pending.confirm(), /storage|save/i);
+  assert.deepEqual(entries, before);
+  assert.equal(target.exportJSON(), file);
+  assert.equal(new ScoreHistory().attempts.length, 2);
+  write.mock.restore();
+  target.prepareImport(file).confirm();
+  assert.equal(target.storageUnavailable, false);
+  assert.deepEqual(new ScoreHistory().attempts, JSON.parse(file).attempts);
+});
+
+test('interrupted cleanup cannot bring old scores back after a successful write', (t) => {
+  const { storage } = mockStorage(t);
+  const target = new ScoreHistory();
+  target.add(result);
+  t.mock.method(storage, 'removeItem', () => {
+    throw new Error('Interrupted');
+  });
+  const file = backup({ ...result, key, dnf: true });
+  target.prepareImport(file).confirm();
+  assert.deepEqual(new ScoreHistory().attempts, JSON.parse(file).attempts);
+});
+
+test('a change in another tab invalidates confirmation and both tabs can keep playing', (t) => {
+  mockStorage(t);
+  const first = new ScoreHistory();
+  const second = new ScoreHistory();
+  const file = backup({ ...result, key });
+  const pending = first.prepareImport(file);
+  second.add({ ...result, steps: 4 });
+  assert.throws(() => pending.confirm(), /changed/i);
+  assert.deepEqual(new ScoreHistory().attempts, second.attempts);
+  first.prepareImport(file).confirm();
+  second.add({ ...result, endedAt: 101, steps: 5 });
+  first.add({ ...result, endedAt: 102, steps: 6 });
+  assert.deepEqual(
+    new ScoreHistory().attempts.map((a) => a.steps),
+    [3, 5, 6],
+  );
+});
+
+test('the next result cannot reuse a key just restored by another tab', (t) => {
+  mockStorage(t);
+  const target = new ScoreHistory();
+  const imported = {
+    ...result,
+    key: `${storageKeys.ATTEMPT_PREFIX}${target.tabId}/000000000000`,
+  };
+  const otherTab = new ScoreHistory();
+  otherTab.prepareImport(backup(imported)).confirm();
+  target.add({ ...result, endedAt: 101 });
+  const restored = new ScoreHistory();
+  assert.equal(restored.attempts.length, 2);
+  assert.deepEqual(restored.attempts[0], imported);
+  assert.notEqual(restored.attempts[1].key, imported.key);
 });

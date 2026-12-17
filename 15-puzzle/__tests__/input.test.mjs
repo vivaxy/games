@@ -13,7 +13,7 @@ import Puzzle from '../index/puzzle.js';
 
 function game(t) {
   const panel = new EventTarget();
-  panel.querySelector = () => null;
+  panel.querySelector = () => new EventTarget();
   const dialog = new EventTarget();
   dialog.open = false;
   dialog.showModal = () => (dialog.open = true);

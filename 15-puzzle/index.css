@@ -53,9 +53,45 @@ dialog h1,
   margin: 0;
 }
 
-.score-container h2 {
-  margin-top: 1.5rem;
+.score-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.score-actions h2 {
   font-size: 1.25rem;
+}
+
+.js-import-success {
+  flex: 1;
+  font-size: 0.875rem;
+  color: #606974;
+  /* Show only “Imported” when the count cannot fit on the same line. */
+  max-height: 1lh;
+  overflow: clip;
+}
+
+.score-actions button {
+  min-height: 44px;
+  padding-inline: 0.75rem;
+  color: #1e2e45;
+  background: #e7e2ea;
+}
+
+@media (max-width: 24rem) {
+  .score-actions {
+    gap: 0.25rem;
+  }
+
+  .score-actions button {
+    padding-inline: 0.25rem;
+  }
+}
+
+.js-transfer-status:empty {
+  margin: 0;
 }
 
 dialog button {
@@ -67,22 +103,22 @@ dialog button {
   cursor: pointer;
 }
 
-.restart-dialog {
+.confirm-dialog {
   max-width: 24rem;
 }
 
-.restart-dialog form {
+.confirm-dialog form {
   display: flex;
   justify-content: flex-end;
   gap: 0.75rem;
   margin-top: 1.5rem;
 }
 
-.restart-dialog button {
+.confirm-dialog button {
   min-height: 44px;
 }
 
-.restart-dialog button[value="cancel"] {
+.confirm-dialog button[value="cancel"] {
   color: #1e2e45;
   background: #e7e2ea;
 }

@@ -17,7 +17,7 @@
   <body>
     <canvas class="js-canvas"></canvas>
     <dialog
-      class="restart-dialog"
+      class="restart-dialog confirm-dialog"
       aria-labelledby="restart-heading"
       aria-describedby="restart-description"
     >
@@ -49,7 +49,19 @@
         </thead>
         <tbody class="js-statistics"></tbody>
       </table>
-      <h2>History</h2>
+      <div class="score-actions">
+        <h2>History</h2>
+        <small class="js-import-success" role="status"></small>
+        <button class="js-import" type="button">Import</button>
+        <input
+          class="js-score-file"
+          type="file"
+          accept=".json,application/json"
+          hidden
+        />
+        <button class="js-export" type="button">Export</button>
+      </div>
+      <p class="js-transfer-status" role="status"></p>
       <div class="score-history">
         <table aria-label="Attempt history">
           <thead>
@@ -62,6 +74,18 @@
           <tbody class="js-attempts"></tbody>
         </table>
       </div>
+    </dialog>
+    <dialog
+      class="import-dialog confirm-dialog"
+      aria-labelledby="import-heading"
+      aria-describedby="import-description"
+    >
+      <h1 id="import-heading">Import scores?</h1>
+      <p id="import-description"></p>
+      <form method="dialog">
+        <button type="submit" value="cancel" autofocus>Cancel</button>
+        <button type="submit" value="import">Import</button>
+      </form>
     </dialog>
     <script type="module" src="index.js"></script>
     <script type="text/javascript" charset="utf-8" src="/cm.js"></script>

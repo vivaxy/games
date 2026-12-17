@@ -26,14 +26,37 @@ export default class Scores {
     this.statisticsBody = this.panel.querySelector('.js-statistics');
     this.attemptsBody = this.panel.querySelector('.js-attempts');
     this.storageStatus = this.panel.querySelector('.js-storage-status');
-    window.addEventListener('storage', (event) => {
+    this.importSuccess = this.panel.querySelector('.js-import-success');
+    this.transferStatus = this.panel.querySelector('.js-transfer-status');
+    const fileInput = this.panel.querySelector('.js-score-file');
+    const importButton = this.panel.querySelector('.js-import');
+    importButton.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      const [file] = fileInput.files;
+      fileInput.value = '';
+      if (file) this.importScores(file, importButton);
+    });
+    this.panel
+      .querySelector('.js-export')
+      .addEventListener('click', () => this.exportScores());
+
+    // A restore can remove many old entries in one frame.
+    let refreshPending = false;
+    window.addEventListener('storage', ({ key }) => {
       if (
-        event.key === null ||
-        event.key.startsWith(storageKeys.ATTEMPT_PREFIX)
+        key !== null &&
+        key !== storageKeys.HISTORY &&
+        !key.startsWith(storageKeys.ATTEMPT_PREFIX)
       ) {
+        return;
+      }
+      if (refreshPending) return;
+      refreshPending = true;
+      requestAnimationFrame(() => {
+        refreshPending = false;
         this.history.reload();
         this.update();
-      }
+      });
     });
     this.update();
   }
@@ -71,8 +94,79 @@ export default class Scores {
   }
 
   open() {
+    this.importSuccess.textContent = '';
+    this.transferStatus.textContent = '';
     this.renderPanel();
     this.panel.showModal();
+  }
+
+  async importScores(file, importButton) {
+    this.importSuccess.textContent = '';
+    const status = this.transferStatus;
+    importButton.disabled = true;
+    status.textContent = 'Reading scores…';
+    let text;
+    try {
+      text = await file.text();
+    } catch {
+      status.textContent = 'Could not read the selected file.';
+      return;
+    } finally {
+      importButton.disabled = false;
+    }
+    if (!this.panel.open) return;
+    let pending;
+    try {
+      pending = this.history.prepareImport(text);
+    } catch (error) {
+      status.textContent = error.message;
+      return;
+    }
+    status.textContent = '';
+    const { localCount, backupCount } = pending;
+    const dialog = document.querySelector('.import-dialog');
+    const local =
+      localCount === 1 ? '1 local attempt' : `${localCount} local attempts`;
+    const backup = backupCount === 1 ? '1 attempt' : `${backupCount} attempts`;
+    dialog.querySelector(
+      'p',
+    ).textContent = `Your ${local} will be replaced with ${backup} from this backup. This cannot be undone.`;
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+    dialog.addEventListener(
+      'close',
+      () => {
+        if (dialog.returnValue !== 'import') return;
+        try {
+          pending.confirm();
+          this.importSuccess.textContent = `Imported ${backupCount}.`;
+        } catch (error) {
+          status.textContent = error.message;
+        }
+        this.update();
+      },
+      { once: true },
+    );
+  }
+
+  exportScores() {
+    this.importSuccess.textContent = '';
+    this.transferStatus.textContent = '';
+    try {
+      const now = new Date();
+      const month = String(now.getMonth() + 1).padStart(2, '0');
+      const day = String(now.getDate()).padStart(2, '0');
+      const file = new Blob([this.history.exportJSON()], {
+        type: 'application/json',
+      });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(file);
+      link.download = `15-puzzle-scores-${now.getFullYear()}-${month}-${day}.json`;
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      link.click();
+    } catch {
+      this.transferStatus.textContent = 'Could not start the download.';
+    }
   }
 
   renderPanel() {
