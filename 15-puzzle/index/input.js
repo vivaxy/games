@@ -5,6 +5,8 @@ import {
   events,
   browserEvents,
   buttonTypes,
+  canvasWidth,
+  canvasHeight,
   clickTolerance,
   gridX,
   gridY,
@@ -155,12 +157,11 @@ export default class Input extends EventEmitter {
   }
 
   getCoords({ clientX, clientY }) {
-    const { canvas } = this;
-    if (!this.bounds) this.bounds = canvas.getBoundingClientRect();
+    if (!this.bounds) this.bounds = this.canvas.getBoundingClientRect();
     const { left, top, width, height } = this.bounds;
     return {
-      x: ((clientX - left) * canvas.width) / width,
-      y: ((clientY - top) * canvas.height) / height,
+      x: ((clientX - left) * canvasWidth) / width,
+      y: ((clientY - top) * canvasHeight) / height,
     };
   }
 

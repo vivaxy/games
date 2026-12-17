@@ -297,6 +297,23 @@ test('clicks and taps move in line, count cells and stop on a solved board', (t)
   assert.equal(puzzle.findSpaceTile(), puzzle.tileList[3][3]);
 });
 
+test('drags and taps use the same cells when the canvas resolution changes', (t) => {
+  const { puzzle, pointer, click } = game(t);
+  const { canvas } = puzzle.input;
+  canvas.width = 1200;
+  canvas.height = 1800;
+  pointer('pointerdown', cell(1, 3));
+  pointer('pointermove', cell(1, 1));
+  pointer('pointerup', cell(1, 1));
+  assert.equal(puzzle.findSpaceTile(), puzzle.tileList[1][1]);
+
+  canvas.width = 400;
+  canvas.height = 600;
+  click(cell(1, 3), { pointerType: 'touch' });
+  assert.equal(puzzle.findSpaceTile(), puzzle.tileList[1][3]);
+  assert.equal(puzzle.stepper.getSteps(), 4);
+});
+
 test('the last drag settles before release and the result outlasts the fireworks', (t) => {
   const { puzzle, pointer } = game(t);
   let now = 1000;
