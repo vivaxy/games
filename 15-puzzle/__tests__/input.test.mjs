@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import test from 'node:test';
 import {
   directions,
@@ -9,30 +8,8 @@ import {
   tileSize,
 } from '../index/configs.js';
 
-// Node cannot import the two browser modules from unpkg. The emitter passes
-// the event name before its payload. Animation timing is tested in Chromium.
-const modules = {
-  'https://unpkg.com/event-based-framework/class/event-emitter.js': `
-    import { EventEmitter } from 'node:events';
-    export default class extends EventEmitter {
-      emit(type, data) { return super.emit(type, type, data); }
-    }`,
-  'https://unpkg.com/event-based-framework/utils/bezier-easing.js':
-    'export default () => (t) => t',
-};
-const hooks = registerHooks({
-  resolve(specifier, context, next) {
-    const source = modules[specifier];
-    if (!source) return next(specifier, context);
-    return {
-      url: 'data:text/javascript,' + encodeURIComponent(source),
-      shortCircuit: true,
-    };
-  },
-});
-const { default: Input } = await import('../index/input.js');
-const { default: Puzzle } = await import('../index/puzzle.js');
-hooks.deregister();
+import Input from '../index/input.js';
+import Puzzle from '../index/puzzle.js';
 
 function game(t) {
   const panel = new EventTarget();
@@ -138,6 +115,24 @@ test('arrows and WASD move the space once without changing touch coordinates', (
   }
   assert.equal(puzzle.stepper.getSteps(), 8);
   assert.deepEqual([input.startPointX, input.startPointY], [50, 75]);
+});
+
+test('a keyboard move follows the tile easing curve and settles at 100 ms', (t) => {
+  let now = 1000;
+  t.mock.method(Date.prototype, 'getTime', () => now);
+  const { puzzle, press } = game(t);
+  const tile = puzzle.tileList[1][2];
+  press('ArrowLeft');
+  const start = tile.deltaX;
+  assert.ok(start < 0);
+
+  // At t = 1/4, cubic-bezier(0.2, 0, 0, 1) gives (0.1, 0.15625).
+  now += 10;
+  puzzle.update();
+  assert.equal(tile.deltaX, start * (1 - 0.15625));
+  now += 90;
+  puzzle.update();
+  assert.equal(tile.deltaX, 0);
 });
 
 test('held keys, shortcuts and Scores cannot move or restart the board', (t) => {

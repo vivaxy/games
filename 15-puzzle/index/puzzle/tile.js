@@ -1,4 +1,4 @@
-import createBezierEasing from 'https://unpkg.com/event-based-framework/utils/bezier-easing.js';
+import createBezierEasing from '../../vendor/bezier-easing.js';
 
 import {
   tileBorderWidth,
@@ -11,7 +11,17 @@ import {
 } from '../configs.js';
 
 export default class Tile {
-  constructor({ ctx, width, height, text, type, rowIndex, colIndex, deltaX = 0, deltaY = 0 }) {
+  constructor({
+    ctx,
+    width,
+    height,
+    text,
+    type,
+    rowIndex,
+    colIndex,
+    deltaX = 0,
+    deltaY = 0,
+  }) {
     this.ctx = ctx;
     this.width = width;
     this.height = height;
@@ -31,7 +41,17 @@ export default class Tile {
   }
 
   renderSpaceTile() {
-    const { ctx, fillStyle, borderWidth, width, height, rowIndex, colIndex, deltaX, deltaY } = this;
+    const {
+      ctx,
+      fillStyle,
+      borderWidth,
+      width,
+      height,
+      rowIndex,
+      colIndex,
+      deltaX,
+      deltaY,
+    } = this;
     const { x, y } = getTilePosition({ colIndex, rowIndex });
     ctx.fillStyle = fillStyle;
     ctx.fillRect(x + deltaX, y + deltaY, width, height);
@@ -45,7 +65,19 @@ export default class Tile {
   }
 
   renderNormalTile() {
-    const { ctx, strokeStyle, fillStyle, borderWidth, width, height, text, rowIndex, colIndex, deltaX, deltaY } = this;
+    const {
+      ctx,
+      strokeStyle,
+      fillStyle,
+      borderWidth,
+      width,
+      height,
+      text,
+      rowIndex,
+      colIndex,
+      deltaX,
+      deltaY,
+    } = this;
     const { x, y } = getTilePosition({ colIndex, rowIndex });
     ctx.fillStyle = fillStyle;
     ctx.fillRect(x + deltaX, y + deltaY, width, height);
@@ -85,7 +117,8 @@ export default class Tile {
 
   updateDeltaAnimation() {
     if (this.animationStartTime) {
-      const progress = (getNow() - this.animationStartTime) / this.animationDuration;
+      const progress =
+        (getNow() - this.animationStartTime) / this.animationDuration;
       this.deltaX = this.animationStartDeltaX * (1 - this.easing(progress));
       this.deltaY = this.animationStartDeltaY * (1 - this.easing(progress));
       if (progress >= 1) {

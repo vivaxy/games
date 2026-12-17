@@ -1,4 +1,4 @@
-import EventEmitter from 'https://unpkg.com/event-based-framework/class/event-emitter.js';
+import EventEmitter from '../vendor/event-emitter.js';
 
 import {
   directions,
